@@ -28,8 +28,9 @@
 #define topx 20
 #define righty 5
 #define rightx 55
-volatile bool trafficflag = false;
-volatile bool repeating_timer_fired = false;
+
+volatile bool leftbuttonFlag = false;
+volatile bool rightbuttonFlag = false;
 const int blueLED = 12;
 const int redLED = 13;
 const int left = 9;
@@ -81,7 +82,7 @@ static struct render_area frame_area = {
         };
                
 QueueHandle_t xQueue;  
-BaseType_t xqueueStatus; // Queue Status
+BaseType_t xStatus; // Queue Status
 uint8_t buf[SSD1306_BUF_LEN];                                            
 
 //draws the initial tetris board
@@ -138,6 +139,7 @@ render(buf, &frame_area);
 
 xSemaphoreGive(i2c_mutex);
 }
+
 
 void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
 {
@@ -210,16 +212,42 @@ switch(blocktype){
     }
   //render(buf, &frame_area);
   }
-    
-void checkcollision(char block, int xpos, int ypos){
+  
+//translate the pixel coordinates to the matrix coordinates to be used for indexing in the 'tetrisboard' matrix
+int getRow(int xpos){
+  return (xpos/5 - 4);
+  }
+int getColumn(int ypos){
+  return (11 - ypos/5);
+  }
+  
+  //checks for collision (returns true if found else returns false)
+bool checkcollision(char block, int xpos, int ypos){
+int row = getRow(xpos);
+int column = getColumn(ypos);
+
   switch(block){
     case 'T':
-        break;                      
-    
+      //check vertical collision from right to left of current block
+        if (tetrisboard[row+1][column] == 1 || tetrisboard[row+2][column-1] == 1 || tetrisboard[row+1][column-2] == 1)
+          return true;
+      //check horizontal collision
+        if( (tetrisboard[row][column-3] == 1) || (tetrisboard[row][column+1] == 1) )
+          return true;
+        break;  
+        
+        
+      case 'Z':
+            //check vertical collision from right to left of current block
+        if (tetrisboard[row+2][column] == 1 || tetrisboard[row+1][column-1] == 1 || tetrisboard[row+2][column+1] == 1)
+            return true;
+            //check horizontal collision
+        if (tetrisboard[row][column-2] == 1 || tetrisboard[row][column-1] == 1 || tetrisboard[row+1][column+2] == 1)
+            return true;
 }
 }
 //simple animation to control a randomly generated tetris block
-int animate(int x, int y, char block, uint8_t direction){
+int animate(int x, int y, char block, int direction){
 
 
  switch(direction){
@@ -229,7 +257,7 @@ int animate(int x, int y, char block, uint8_t direction){
 
     DrawBlock(x,y+=5,true,block);//draws the block at the current position
   break;
-  case 2: //move the right
+  case -1: //move the right
     DrawBlock(x,y,false,block); //erases the block at the current position
     vTaskDelay(pdMS_TO_TICKS(1000));
 
@@ -259,8 +287,11 @@ void vAnimateBlock(void *pvParameters){
 i2c_setup();
 Display_setup();
 int x;
+int y;
+int direction;
     for (;;)
     {x = 20;
+     y = 15;
         if (xSemaphoreTake(i2c_mutex, portMAX_DELAY) == pdTRUE)
         { randindex = rand() % 5; 
           
@@ -269,9 +300,17 @@ int x;
 
             // Set exactly one pixel
 
-            while(animate(x, 15, tetrisblock[randindex], 0) && x < bottomx-15){
-                      render(buf, &frame_area);
-                      x+=5;
+            while(x < bottomx-15){
+              if (xQueueReceive(xQueue, &direction , pdMS_TO_TICKS(100)) == errQUEUE_EMPTY){
+                animate(x, y, tetrisblock[randindex], 0); // animate downwards
+                x+=5;
+                }
+              else{
+                animate(x, y, tetrisblock[randindex], direction);
+                y+=(direction*5);
+                  }
+                  render(buf, &frame_area);
+                  
                       }
             // Send the updated framebuffer to the OLED
 
@@ -279,74 +318,49 @@ int x;
             xSemaphoreGive(i2c_mutex);
         }
 
-        vTaskDelay(pdMS_TO_TICKS(1000));
+
     }
-/*   
-   xSemaphoreTake(i2c_mutex, portMAX_DELAY);
-for(;;){
-  
-      randindex = rand()%5;
-      SetPixel(buf, 14, 4, true);
-      render(buf,&frame_area);
-      gpio_put(blueLED,1);
-      //DrawBlock(20,5, true, tetrisblock[randindex]);
-      gpio_put(blueLED,0);
-      vTaskDelay(pdMS_TO_TICKS(1000));
-      gpio_put(blueLED,1);
-      //Receive speed value from Queue and write it on the display
-      BaseType_t xStatus;
-      uint8_t direction;
-      const TickType_t xTicksToWait = pdMS_TO_TICKS( 100 );
-      xStatus = xQueueReceive(xQueue, &direction, xTicksToWait );
+  }
 
-      if( (xStatus == pdPASS) )
-         animate(20, 5, tetrisblock[randindex], direction);
-       else if (uxQueueMessagesWaiting(xQueue) == 0)
-        animate(20, 5, tetrisblock[randindex], 0); //animate downwards if queue is empty.
-      gpio_put(blueLED,0);
-      sleep_ms(5000);
-      gpio_put(blueLED,0);
+static TaskHandle_t xUserInputTask;
 
-
-  vTaskDelay(pdMS_TO_TICKS(1000)); 
-    }
-    gpio_put(blueLED,0);
-    */
-          //gpio_put(blueLED,0);
-      //vTaskDelay(pdMS_TO_TICKS(1000));
-   // }
-   // xSemaphoreGive(i2c_mutex);
-   // }
-}
 
 
 void vUserInput(void *pvParameters){
-  xqueueStatus
-  gpio_put(redLED,1);
-  const TickType_t xTicksToWait = pdMS_TO_TICKS( 100 );
-  // calculate speed and send it to the Queue
-  // 1 for left and 0 for right
-  uint8_t buttonpress;
-  //!gpio_get(left) returns 1 if pressed and gpio_get(right) is 0 if pressed.
-  // if leftbutton pressed then button press = 1
-  // if rightbutton pressed then button press = 0
-  // if both unpressed then button press = 0
+int buttonpress;
+  for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        
+        if (leftbuttonFlag){
+          leftbuttonFlag = false;
+          buttonpress = 1;
+        }
+        else if (rightbuttonFlag){
+          rightbuttonFlag = false;
+          buttonpress = -1;
 
-  xStatus = xQueueSendToBack(xQueue, &buttonpress, xTicksToWait);
-  if(xStatus == pdPASS )
-    {
-        vTaskDelay(pdMS_TO_TICKS(5000));
- /* The send operation could not complete because the queue was full-
- this must be an error as the queue should never contain more than
- one item! */
-   }
-   gpio_put(redLED,0);
+          }
+        if (xQueueSend(xQueue, &buttonpress, pdMS_TO_TICKS(100)) == pdPASS)
+          gpio_put(blueLED,1);
+
+        /* Handle event */
+    }
 }
 
-//void Userinput(void *pvParameters){
+void vButtonISR(uint gpio, uint32_t events) {
+
+    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+    if (gpio == left)
+      leftbuttonFlag = true;
+    else if (gpio == right)
+      rightbuttonFlag = true;
+    vTaskNotifyGiveFromISR(xUserInputTask, &xHigherPriorityTaskWoken);
+    portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+}
+
 
 int main(){
-    xQueue = xQueueCreate(5, sizeof(uint8_t));
+    xQueue = xQueueCreate(5, sizeof(int));
     struct repeating_timer timer;
     gpio_init(redLED);
     gpio_init(blueLED);
@@ -358,7 +372,11 @@ int main(){
     
     gpio_set_dir(left,GPIO_IN);
     gpio_set_dir(right,GPIO_IN);
+    gpio_pull_up(left);
+    gpio_pull_up(right);
 
+    gpio_set_irq_enabled_with_callback(left, GPIO_IRQ_EDGE_FALL, true, vButtonISR);
+    gpio_set_irq_enabled_with_callback(right, GPIO_IRQ_EDGE_FALL, true, vButtonISR);
 
 
   //pwm_set_freq_duty(fi, 20000);
@@ -375,7 +393,14 @@ int main(){
         NULL
     );
  
-    
+      xTaskCreate(
+        vUserInput,
+        "UserInputTask",
+        1024,
+        NULL,
+        3,              // Task priority "Higher number means higher priority"
+        &xUserInputTask
+    );
     //pwm_set_gpio_level(fi, 0.08*65535);
 
  /*  xTaskCreate(
